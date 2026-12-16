@@ -12,30 +12,45 @@ jobs:
     container:
       image: barichello/godot-ci:4.3
 
+    defaults:
+      run:
+        shell: bash
+
     steps:
       - uses: actions/checkout@v4
 
       - name: Prepare project
-        shell: bash
         run: |
           unzip -o IVANTEEVKA_v0.1.zip
           PROJECT=$(find . -name project.godot -print -quit)
           test -n "$PROJECT"
-          DIR=$(dirname "$PROJECT")
+          DIR=$(realpath "$(dirname "$PROJECT")")
           echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
 
+      - name: Install Android tools
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+          MANAGER=$(find "$SDK" -name sdkmanager -type f -print -quit)
+          test -n "$MANAGER"
+          "$MANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          test -f "$SDK/build-tools/34.0.0/apksigner"
+          test -f "$SDK/build-tools/34.0.0/zipalign"
+          echo "SDK_PATH=$SDK" >> "$GITHUB_ENV"
+
       - name: Configure Godot
-        shell: bash
         run: |
           mkdir -p ~/.config/godot
           mkdir -p ~/.local/share/godot/export_templates
-          if [ -d /root/.local/share/godot/export_templates/4.3.stable ]; then
-            if [ "$HOME" != "/root" ]; then
-              cp -r /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/
-            fi
+          mkdir -p ~/.android
+
+          if [ "$HOME" != "/root" ]; then
+            cp -r /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/
           fi
 
-          mkdir -p ~/.android
+          TEMPLATE="$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
+          test -s "$TEMPLATE"
+
+          JAVA="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
 
           if [ ! -f ~/.android/debug.keystore ]; then
             keytool -genkeypair \
@@ -49,14 +64,11 @@ jobs:
               -validity 10000
           fi
 
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
-          JAVA="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
-
           cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$SDK"
+          export/android/android_sdk_path = "$SDK_PATH"
           export/android/java_sdk_path = "$JAVA"
           export/android/debug_keystore = "$HOME/.android/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
@@ -64,7 +76,6 @@ jobs:
           EOF
 
       - name: Configure export
-        shell: bash
         run: |
           cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
           [preset.0]
@@ -85,11 +96,13 @@ jobs:
 
           [preset.0.options]
 
-          custom_template/debug=""
+          custom_template/debug="$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
           custom_template/release=""
           gradle_build/use_gradle_build=false
           gradle_build/export_format=0
-          architectures/armeabi-v7a=true
+          gradle_build/min_sdk="23"
+          gradle_build/target_sdk="34"
+          architectures/armeabi-v7a=false
           architectures/arm64-v8a=true
           architectures/x86=false
           architectures/x86_64=false
@@ -106,12 +119,17 @@ jobs:
       - name: Import game
         run: |
           godot --headless --path "$PROJECT_DIR" --editor --import
-
-      - name: Export APK
+          - name: Export APK
         run: |
           mkdir -p "$GITHUB_WORKSPACE/build"
+          "$SDK_PATH/platform-tools/adb" start-server
           godot --headless --verbose --path "$PROJECT_DIR" --export-debug Android "$GITHUB_WORKSPACE/build/IVANTEEVKA.apk"
           test -s "$GITHUB_WORKSPACE/build/IVANTEEVKA.apk"
+
+      - name: Verify APK
+        run: |
+          "$SDK_PATH/build-tools/34.0.0/apksigner" verify "$GITHUB_WORKSPACE/build/IVANTEEVKA.apk"
+          ls -lh build/IVANTEEVKA.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
