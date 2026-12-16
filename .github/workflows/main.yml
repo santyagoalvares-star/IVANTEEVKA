@@ -27,14 +27,16 @@ jobs:
       - name: Install Android SDK
         run: |
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          adb start-server
 
       - name: Install Godot
         run: |
           V=4.3-stable
-          wget -q https://github.com/godotengine/godot/releases/download/$V/Godot_v${V}_linux.x86_64.zip
+          URL=https://github.com/godotengine/godot/releases/download/$V
+          wget -q "$URL/Godot_v${V}_linux.x86_64.zip"
           unzip -o Godot_v${V}_linux.x86_64.zip
           sudo mv Godot_v${V}_linux.x86_64 /usr/local/bin/godot
-          wget -q https://github.com/godotengine/godot/releases/download/$V/Godot_v${V}_export_templates.tpz
+          wget -q "$URL/Godot_v${V}_export_templates.tpz"
           unzip -o Godot_v${V}_export_templates.tpz
           mkdir -p ~/.local/share/godot/export_templates
           mv templates ~/.local/share/godot/export_templates/4.3.stable
@@ -42,44 +44,86 @@ jobs:
       - name: Configure Android
         run: |
           mkdir -p ~/.config/godot ~/.android
+
           if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug" -keyalg RSA -keysize 2048 -validity 10000
+            keytool -genkeypair \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
           fi
+
           cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
+
           [resource]
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
           EOF
 
       - name: Export configuration
         run: |
-          cat > ivanteevka/export_presets.cfg <<'EOF'
+          PROJECT=$(find . -name project.godot -print -quit)
+          test -n "$PROJECT"
+          DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
+          cat > "$DIR/export_presets.cfg" <<EOF
           [preset.0]
+
           name="Android"
           platform="Android"
           runnable=true
+          dedicated_server=false
+          custom_features=""
           export_filter="all_resources"
-          export_path="../IVANTEEVKA.apk"
+          include_filter=""
+          exclude_filter=""
+          export_path="$GITHUB_WORKSPACE/IVANTEEVKA.apk"
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
 
           [preset.0.options]
-          package/unique_name="com.ivanteevka.game"
-          package/name="IVANTEEVKA"
+
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          gradle_build/export_format=0
+          architectures/armeabi-v7a=true
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
           version/code=1
           version/name="0.1"
-          architectures/arm64-v8a=true
-          architectures/armeabi-v7a=true
+          package/unique_name="com.ivanteevka.game"
+          package/name="IVANTEEVKA"
+          package/signed=true
+          keystore/debug="$HOME/.android/debug.keystore"
+          keystore/debug_user="androiddebugkey"
+          keystore/debug_password="android"
           EOF
+
+      - name: Import project
+        run: |
+          godot --headless --path "$PROJECT_DIR" --editor --import
 
       - name: Build APK
         run: |
-          godot --headless --path ivanteevka --editor --import
-          godot --headless --path ivanteevka --export-debug Android ../IVANTEEVKA.apk
-          test -s IVANTEEVKA.apk
+          godot --headless --path "$PROJECT_DIR" --export-debug Android "$GITHUB_WORKSPACE/IVANTEEVKA.apk"
+          test -s "$GITHUB_WORKSPACE/IVANTEEVKA.apk"
           ls -lh IVANTEEVKA.apk
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: IVANTEEVKA-APK
           path: IVANTEEVKA.apk
