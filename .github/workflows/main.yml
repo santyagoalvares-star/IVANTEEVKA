@@ -1,0 +1,80 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project
+        run: unzip -o IVANTEEVKA_v0.1.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Godot
+        run: |
+          V=4.3-stable
+          wget -q https://github.com/godotengine/godot/releases/download/$V/Godot_v${V}_linux.x86_64.zip
+          unzip -o Godot_v${V}_linux.x86_64.zip
+          sudo mv Godot_v${V}_linux.x86_64 /usr/local/bin/godot
+          wget -q https://github.com/godotengine/godot/releases/download/$V/Godot_v${V}_export_templates.tpz
+          unzip -o Godot_v${V}_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates
+          mv templates ~/.local/share/godot/export_templates/4.3.stable
+
+      - name: Configure Android
+        run: |
+          mkdir -p ~/.config/godot ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug" -keyalg RSA -keysize 2048 -validity 10000
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          EOF
+
+      - name: Export configuration
+        run: |
+          cat > ivanteevka/export_presets.cfg <<'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          export_path="../IVANTEEVKA.apk"
+
+          [preset.0.options]
+          package/unique_name="com.ivanteevka.game"
+          package/name="IVANTEEVKA"
+          version/code=1
+          version/name="0.1"
+          architectures/arm64-v8a=true
+          architectures/armeabi-v7a=true
+          EOF
+
+      - name: Build APK
+        run: |
+          godot --headless --path ivanteevka --editor --import
+          godot --headless --path ivanteevka --export-debug Android ../IVANTEEVKA.apk
+          test -s IVANTEEVKA.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IVANTEEVKA-APK
+          path: IVANTEEVKA.apk
+          if-no-files-found: error
