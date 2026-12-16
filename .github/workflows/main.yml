@@ -9,41 +9,33 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    container:
+      image: barichello/godot-ci:4.3
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack project
-        run: unzip -o IVANTEEVKA_v0.1.zip
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
-
-      - name: Install Android SDK
+      - name: Prepare project
+        shell: bash
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          adb start-server
+          unzip -o IVANTEEVKA_v0.1.zip
+          PROJECT=$(find . -name project.godot -print -quit)
+          test -n "$PROJECT"
+          DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
 
-      - name: Install Godot
+      - name: Configure Godot
+        shell: bash
         run: |
-          V=4.3-stable
-          URL=https://github.com/godotengine/godot/releases/download/$V
-          wget -q "$URL/Godot_v${V}_linux.x86_64.zip"
-          unzip -o Godot_v${V}_linux.x86_64.zip
-          sudo mv Godot_v${V}_linux.x86_64 /usr/local/bin/godot
-          wget -q "$URL/Godot_v${V}_export_templates.tpz"
-          unzip -o Godot_v${V}_export_templates.tpz
+          mkdir -p ~/.config/godot
           mkdir -p ~/.local/share/godot/export_templates
-          mv templates ~/.local/share/godot/export_templates/4.3.stable
+          if [ -d /root/.local/share/godot/export_templates/4.3.stable ]; then
+            if [ "$HOME" != "/root" ]; then
+              cp -r /root/.local/share/godot/export_templates/4.3.stable ~/.local/share/godot/export_templates/
+            fi
+          fi
 
-      - name: Configure Android
-        run: |
-          mkdir -p ~/.config/godot ~/.android
+          mkdir -p ~/.android
 
           if [ ! -f ~/.android/debug.keystore ]; then
             keytool -genkeypair \
@@ -57,25 +49,24 @@ jobs:
               -validity 10000
           fi
 
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+          JAVA="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
+
           cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$SDK"
+          export/android/java_sdk_path = "$JAVA"
           export/android/debug_keystore = "$HOME/.android/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Export configuration
+      - name: Configure export
+        shell: bash
         run: |
-          PROJECT=$(find . -name project.godot -print -quit)
-          test -n "$PROJECT"
-          DIR=$(dirname "$PROJECT")
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-
-          cat > "$DIR/export_presets.cfg" <<EOF
+          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
           [preset.0]
 
           name="Android"
@@ -86,7 +77,7 @@ jobs:
           export_filter="all_resources"
           include_filter=""
           exclude_filter=""
-          export_path="$GITHUB_WORKSPACE/IVANTEEVKA.apk"
+          export_path=""
           encryption_include_filters=""
           encryption_exclude_filters=""
           encrypt_pck=false
@@ -112,19 +103,19 @@ jobs:
           keystore/debug_password="android"
           EOF
 
-      - name: Import project
+      - name: Import game
         run: |
           godot --headless --path "$PROJECT_DIR" --editor --import
 
-      - name: Build APK
+      - name: Export APK
         run: |
-          godot --headless --path "$PROJECT_DIR" --export-debug Android "$GITHUB_WORKSPACE/IVANTEEVKA.apk"
-          test -s "$GITHUB_WORKSPACE/IVANTEEVKA.apk"
-          ls -lh IVANTEEVKA.apk
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          godot --headless --verbose --path "$PROJECT_DIR" --export-debug Android "$GITHUB_WORKSPACE/build/IVANTEEVKA.apk"
+          test -s "$GITHUB_WORKSPACE/build/IVANTEEVKA.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: IVANTEEVKA-APK
-          path: IVANTEEVKA.apk
+          path: build/IVANTEEVKA.apk
           if-no-files-found: error
