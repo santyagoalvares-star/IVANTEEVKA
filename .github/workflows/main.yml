@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +21,8 @@ jobs:
           java-version: '17'
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android SDK
         run: |
@@ -39,7 +42,9 @@ jobs:
       - name: Configure Android
         run: |
           mkdir -p ~/.config/godot ~/.android
-          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug" -keyalg RSA -keysize 2048 -validity 10000
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug" -keyalg RSA -keysize 2048 -validity 10000
+          fi
           cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
           [resource]
@@ -72,6 +77,7 @@ jobs:
           godot --headless --path ivanteevka --editor --import
           godot --headless --path ivanteevka --export-debug Android ../IVANTEEVKA.apk
           test -s IVANTEEVKA.apk
+          ls -lh IVANTEEVKA.apk
 
       - uses: actions/upload-artifact@v4
         with:
